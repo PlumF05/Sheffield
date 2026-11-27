@@ -1,0 +1,29 @@
+# Editor and local environments
+.idea/
+.vscode/
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+Thumbs.db
+~$*
+
+# Official data, local runs and trained weights
+/data/
+/复赛_train/
+/复赛_test/
+/artifacts/
+/outputs/
+/logs/
+/checkpoints/
+lightning_logs/
+*.ckpt
+*.pt
+*.pth
+*.joblib
