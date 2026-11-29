@@ -2,9 +2,7 @@
 
 import argparse
 from datetime import datetime, timezone
-from hashlib import sha256
 from importlib.metadata import version
-import json
 from pathlib import Path
 import platform
 from tempfile import TemporaryDirectory
@@ -19,20 +17,10 @@ from src.data import (
     transform_features,
 )
 from src.evaluation import evaluate_stage1
+from src.protocol import OUTPUT_COLUMNS, ROOT, digest, write_json
 
 
-ROOT = Path(__file__).resolve().parent
 TARGETS = list(TARGET_COLUMNS)
-OUTPUT_COLUMNS = {"tap_iron": "iron", "tap_time_len": "time"}
-
-
-def digest(path):
-    return sha256(path.read_bytes()).hexdigest()
-
-
-def write_json(path, payload):
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
-                    encoding="utf-8")
 
 
 def fit_fold(train, valid, fold, iterations, work, log):
@@ -91,7 +79,7 @@ def run(data_dir, work, smoke):
         "mode": "smoke" if smoke else "stage1",
         "data_sha256": {n: digest(data_dir / n) for n in ("train_features.csv", "train_samples.csv")},
         "code_sha256": {name: digest(ROOT / name) for name in (
-            "train_stage1.py", "src/__init__.py", "src/catboost_models.py", "src/data.py", "src/evaluation.py"
+            "train_stage1.py", "src/__init__.py", "src/catboost_models.py", "src/data.py", "src/evaluation.py", "src/protocol.py"
         )},
         "python": platform.python_version(),
         "packages": {k: version(k) for k in ("catboost", "numpy", "pandas", "scikit-learn", "matplotlib")},

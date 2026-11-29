@@ -1,4 +1,4 @@
-"""Read the official labeled samples and prepare fold-local model inputs."""
+"""Read labeled samples and prepare fold-local model inputs."""
 
 from pathlib import Path
 

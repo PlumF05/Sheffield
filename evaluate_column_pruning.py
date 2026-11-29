@@ -8,11 +8,10 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold
 
-from evaluate_final import load_protocol, predict_checked
 from src.catboost_models import CATBOOST_ITERATIONS, fit_model, load_model
 from src.data import FEATURE_COLUMNS, TARGET_COLUMNS, fit_feature_medians, transform_features
 from src.evaluation import regression_metrics
-from train_stage1 import OUTPUT_COLUMNS, ROOT, digest, write_json
+from src.protocol import OUTPUT_COLUMNS, ROOT, digest, load_protocol, predict_checked, write_json
 
 
 CANDIDATES = {"iron": (12, 18), "time": (8, 18)}

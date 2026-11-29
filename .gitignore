@@ -14,16 +14,11 @@ __pycache__/
 Thumbs.db
 ~$*
 
-# Official data, local runs and trained weights
+# Local data, experiment outputs and model files
 /data/
-/复赛_train/
-/复赛_test/
 /artifacts/
 /outputs/
 /logs/
 /checkpoints/
-lightning_logs/
-*.ckpt
-*.pt
-*.pth
+*.cbm
 *.joblib

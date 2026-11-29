@@ -132,7 +132,14 @@ class FittedCatBoost:
 
 
 def fit_model(
-    config: str, X_train: pd.DataFrame, y_train: pd.DataFrame, *, iterations: int = CATBOOST_ITERATIONS
+    config: str,
+    X_train: pd.DataFrame,
+    y_train: pd.DataFrame,
+    *,
+    iterations: int = CATBOOST_ITERATIONS,
+    depth: int = CATBOOST_PARAMETERS["depth"],
+    learning_rate: float = CATBOOST_PARAMETERS["learning_rate"],
+    l2_leaf_reg: float = 3.0,
 ) -> FittedCatBoost:
     """Fit one configuration on one training fold; the caller supplies processed inputs."""
     if config not in MODEL_TARGETS:
@@ -142,10 +149,12 @@ def fit_model(
     transform = TargetTransform.fit(config, y_train)
     labels = transform.transform(y_train)
     multi = labels.shape[1] > 1
+    parameters = {**CATBOOST_PARAMETERS, "depth": depth, "learning_rate": learning_rate}
     model = CatBoostRegressor(
         loss_function="MultiRMSE" if multi else "RMSE",
         iterations=iterations,
-        **CATBOOST_PARAMETERS,
+        l2_leaf_reg=l2_leaf_reg,
+        **parameters,
         allow_writing_files=False,
         verbose=False,
     )

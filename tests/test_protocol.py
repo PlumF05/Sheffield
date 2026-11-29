@@ -7,11 +7,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from evaluate_final import load_protocol
 from src.catboost_models import CATBOOST_ITERATIONS, catboost_settings
 from src.data import FEATURE_COLUMNS, load_training_data, make_splits
 from src.evaluation import regression_metrics
-from train_stage1 import digest, write_json
+from src.protocol import digest, load_protocol, write_json
 
 
 class FinalProtocolTests(unittest.TestCase):

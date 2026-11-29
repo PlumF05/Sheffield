@@ -39,6 +39,18 @@ class CatBoostModelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "positive"):
             TargetTransform.fit("D", y)
 
+    def test_training_applies_explicit_hyperparameters(self):
+        for config, loss in (("A", "RMSE"), ("D", "MultiRMSE")):
+            with self.subTest(config=config):
+                fitted = fit_model(config, self.X, self.y, iterations=5, depth=4,
+                                   learning_rate=0.03, l2_leaf_reg=8)
+                params = fitted.model.get_all_params()
+                self.assertEqual(fitted.model.tree_count_, 5)
+                self.assertEqual(params["depth"], 4)
+                self.assertAlmostEqual(params["learning_rate"], 0.03)
+                self.assertEqual(params["l2_leaf_reg"], 8)
+                self.assertEqual(params["loss_function"], loss)
+
     def test_all_configurations_train_and_reload(self):
         fitted_parameters = []
         with tempfile.TemporaryDirectory() as tmp:
