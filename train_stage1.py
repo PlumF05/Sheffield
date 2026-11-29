@@ -13,16 +13,16 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
-from src.catboost_models import fit_model, load_model
+from src.catboost_models import CATBOOST_ITERATIONS, MODEL_TARGETS, catboost_settings, fit_model, load_model
 from src.data import (
-    FEATURE_COLUMNS, fit_feature_medians, load_training_data, make_splits,
+    FEATURE_COLUMNS, TARGET_COLUMNS, fit_feature_medians, load_training_data, make_splits,
     transform_features,
 )
 from src.evaluation import evaluate_stage1
 
 
 ROOT = Path(__file__).resolve().parent
-TARGETS = ["tap_iron", "tap_time_len"]
+TARGETS = list(TARGET_COLUMNS)
 OUTPUT_COLUMNS = {"tap_iron": "iron", "tap_time_len": "time"}
 
 
@@ -48,7 +48,7 @@ def fit_fold(train, valid, fold, iterations, work, log):
     result["median_iron"] = y_train["tap_iron"].median()
     result["median_time"] = y_train["tap_time_len"].median()
 
-    for config in ("A", "B", "C", "D"):
+    for config in MODEL_TARGETS:
         start = perf_counter()
         model = fit_model(config, x_train, y_train, iterations=iterations)
         path = fold_dir / config
@@ -85,21 +85,21 @@ def run(data_dir, work, smoke):
     dev_plan = splits.loc[dev_mask].copy()
     dev = data.loc[dev_mask].copy()
     del data
-    iterations = 2 if smoke else 500
+    iterations = 2 if smoke else CATBOOST_ITERATIONS
     metadata = {
+        "schema_version": 2,
         "mode": "smoke" if smoke else "stage1",
         "data_sha256": {n: digest(data_dir / n) for n in ("train_features.csv", "train_samples.csv")},
-        "code_sha256": {str(p.relative_to(ROOT)): digest(p)
-                        for p in [Path(__file__).resolve(), *sorted((ROOT / "src").glob("*.py"))]},
+        "code_sha256": {name: digest(ROOT / name) for name in (
+            "train_stage1.py", "src/__init__.py", "src/catboost_models.py", "src/data.py", "src/evaluation.py"
+        )},
         "python": platform.python_version(),
         "packages": {k: version(k) for k in ("catboost", "numpy", "pandas", "scikit-learn", "matplotlib")},
-        "iterations": iterations, "depth": 6, "learning_rate": 0.05, "thread_count": 16,
-        "bootstrap_type": "Bernoulli", "subsample": 0.8,
-        "seed": 42, "features": list(FEATURE_COLUMNS), "rate_squared_error_weight": 0.5,
+        **catboost_settings(iterations),
+        "features": list(FEATURE_COLUMNS),
         "split_sha256": digest(work / "split_manifest.csv"), "development_n": len(dev),
         "holdout_n": len(splits) - len(dev), "holdout_scored": False,
     }
-    write_json(work / "manifest.json", metadata)
     log(f"mode={metadata['mode']} development={len(dev)} holdout_reserved={len(splits)-len(dev)}")
     frames = []
     for fold in sorted(dev_plan["fold"].unique()):
@@ -110,6 +110,11 @@ def run(data_dir, work, smoke):
     # Score the persisted values so that the reported selection can be independently recomputed.
     saved = pd.read_csv(work / "oof.csv", dtype={"sample_id": str}, float_precision="round_trip")
     evaluate_stage1(saved, dev_plan.set_index("sample_id")["fold"], work)
+    write_json(work / "manifest.json", {
+        **metadata,
+        "oof_sha256": digest(work / "oof.csv"),
+        "selection_sha256": digest(work / "selection.json"),
+    })
     log(f"complete fits=12 oof_rows={len(saved)} holdout_scored=false")
 
 

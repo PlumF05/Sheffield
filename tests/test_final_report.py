@@ -45,6 +45,37 @@ class FinalReportTests(unittest.TestCase):
             self.assertGreater((path / "final_comparison.png").stat().st_size, 1000)
             self.assertIn("最终留出集结果", (path / "final_report.md").read_text(encoding="utf-8"))
 
+    def test_bootstrap_preserves_pairing_and_is_reproducible(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            for run in ("first", "repeat"):
+                write_final_report(self.data, "D", "B", path / run)
+            first = path / "first" / "final_uncertainty.csv"
+            self.assertEqual(first.read_bytes(), (path / "repeat" / first.name).read_bytes())
+            data = pd.read_csv(first).set_index(["comparison", "target"])
+            self.assertEqual(len(data), 6)
+            self.assertTrue(data["draws"].eq(20_000).all())
+            self.assertTrue(data["seed"].eq(42).all())
+            selected = data.loc["selected_vs_independent"]
+            columns = ["delta_wmape_pp", "lower_95_pp", "upper_95_pp"]
+            self.assertTrue(selected.loc["time", columns].eq(0).all())
+            self.assertAlmostEqual(selected.loc["iron", "delta_wmape_pp"], -9.25)
+            pd.testing.assert_series_equal(
+                selected.loc["mean", columns], selected.loc["iron", columns] / 2, check_names=False
+            )
+            report = (path / "first" / "final_report.md").read_text(encoding="utf-8")
+            self.assertIn("留出误差差值的波动", report)
+            self.assertIn(first.name, report)
+
+    def test_bootstrap_keeps_each_spout_sample_count(self):
+        data = self.data.assign(iron=100, A_iron=110, D_iron=[95, 95, 80, 80])
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            write_final_report(data, "D", "B", path)
+            interval = pd.read_csv(path / "final_uncertainty.csv").set_index(["comparison", "target"])
+            iron = interval.loc[("selected_vs_independent", "iron")]
+            self.assertEqual(tuple(iron[["delta_wmape_pp", "lower_95_pp", "upper_95_pp"]]), (2.5, 2.5, 2.5))
+
     def test_rejects_invalid_evaluation_data(self):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaisesRegex(ValueError, "Frozen source"):
@@ -64,6 +95,7 @@ class FinalReportTests(unittest.TestCase):
             report = (Path(temporary) / "final_report.md").read_text(encoding="utf-8")
             self.assertIn("开发集第 0 折短流程检查", report)
             self.assertNotIn("最终留出集结果", report)
+            self.assertFalse((Path(temporary) / "final_uncertainty.csv").exists())
 
 
 if __name__ == "__main__":

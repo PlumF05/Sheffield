@@ -24,6 +24,10 @@ COMPARISONS = {
     "selected_vs_independent": ("independent", "selected", "冻结组合相对独立"),
     "realmlp_vs_selected": ("selected", "realmlp", "RealMLP 相对 CatBoost 同配方"),
 }
+BOOTSTRAP_COMPARISONS = ("selected_vs_independent", "realmlp_vs_selected")
+BOOTSTRAP_DRAWS = 20_000
+BOOTSTRAP_SEED = 42
+BOOTSTRAP_BATCH_SIZE = 256
 
 
 def _summarize(frame, candidates):
@@ -39,14 +43,19 @@ def _summarize(frame, candidates):
     return pd.DataFrame(rows).set_index("candidate")
 
 
+def _absolute_error_delta(frame, target, before, after):
+    y = frame[target].to_numpy(dtype=float)
+    before_pred = frame[f"{before}_{target}"].to_numpy(dtype=float)
+    after_pred = frame[f"{after}_{target}"].to_numpy(dtype=float)
+    return np.abs(y - after_pred) - np.abs(y - before_pred)
+
+
 def _paired_metrics(frame, candidates, metrics):
     rows = []
     for name, (before, after, _) in COMPARISONS.items():
         for j, target in enumerate(SOURCES):
             y = frame[target].to_numpy(dtype=float)
-            before_pred = frame[f"{candidates[before][j]}_{target}"].to_numpy(dtype=float)
-            after_pred = frame[f"{candidates[after][j]}_{target}"].to_numpy(dtype=float)
-            delta = np.abs(y - after_pred) - np.abs(y - before_pred)
+            delta = _absolute_error_delta(frame, target, candidates[before][j], candidates[after][j])
             delta_pp = 100 * delta.sum() / y.sum()
             reported_pp = metrics.loc[after, f"{target}_wmape_pct"] - metrics.loc[before, f"{target}_wmape_pct"]
             np.testing.assert_allclose(delta_pp, reported_pp, rtol=1e-12, atol=1e-12)
@@ -56,6 +65,43 @@ def _paired_metrics(frame, candidates, metrics):
                 "improved_n": (delta < 0).sum(), "worse_n": (delta > 0).sum(),
                 "equal_n": (delta == 0).sum(),
             })
+    return pd.DataFrame(rows)
+
+
+def _bootstrap_uncertainty(frame, candidates, paired):
+    """Resample matched rows within each spout and preserve observed stratum sizes."""
+    grouped = tuple(frame.groupby("spout_no", sort=True).indices.values())
+    truth = frame[list(SOURCES)].to_numpy(dtype=float)
+    changes = []
+    for comparison in BOOTSTRAP_COMPARISONS:
+        before, after, _ = COMPARISONS[comparison]
+        changes.append(np.column_stack([
+            _absolute_error_delta(frame, target, a, b)
+            for target, a, b in zip(SOURCES, candidates[before], candidates[after])
+        ]))
+    deltas = np.stack(changes, axis=1)
+    draws = np.empty((BOOTSTRAP_DRAWS, len(BOOTSTRAP_COMPARISONS), len(SOURCES) + 1))
+    rng = np.random.default_rng(BOOTSTRAP_SEED)
+    for start in range(0, BOOTSTRAP_DRAWS, BOOTSTRAP_BATCH_SIZE):
+        batch = draws[start:start + BOOTSTRAP_BATCH_SIZE]
+        indices = np.concatenate(
+            [rng.choice(rows, size=(len(batch), len(rows)), replace=True) for rows in grouped], axis=1
+        )
+        numerator = deltas[indices].sum(axis=1)
+        denominator = truth[indices].sum(axis=1)
+        by_target = 100 * numerator / denominator[:, None, :]
+        batch[:, :, :-1] = by_target
+        batch[:, :, -1] = by_target.mean(axis=2)
+
+    bounds = np.quantile(draws, [0.025, 0.975], axis=0)
+    points = paired.set_index(["comparison", "target"])["delta_wmape_pp"]
+    rows = []
+    for i, comparison in enumerate(BOOTSTRAP_COMPARISONS):
+        target_points = [points.loc[(comparison, target)] for target in SOURCES]
+        for j, (target, point) in enumerate(zip([*SOURCES, "mean"], [*target_points, np.mean(target_points)])):
+            rows.append({"comparison": comparison, "target": target, "delta_wmape_pp": point,
+                         "lower_95_pp": bounds[0, i, j], "upper_95_pp": bounds[1, i, j],
+                         "draws": BOOTSTRAP_DRAWS, "seed": BOOTSTRAP_SEED})
     return pd.DataFrame(rows)
 
 
@@ -89,7 +135,7 @@ def _plot(metrics, output, smoke):
         fig.savefig(output / "final_comparison.png", dpi=180)
 
 
-def _write_markdown(output, metrics, paired, iron_source, time_source, smoke):
+def _write_markdown(output, metrics, paired, iron_source, time_source, smoke, uncertainty):
     comparison_set = "开发集第 0 折短流程检查" if smoke else "最终留出集"
     lines = [
         f"# {comparison_set}结果",
@@ -119,7 +165,36 @@ def _write_markdown(output, metrics, paired, iron_source, time_source, smoke):
     if smoke:
         lines.append("本次数字仅用于检查训练、预测和报告流程。")
     else:
-        lines.append("结果描述已知铁口的本次留出样本。跨铁口和跨生产时期的表现需另行验证。")
+        lines.extend([
+            "## 留出误差差值的波动", "",
+            f"固定已训练的模型，在每个铁口内按炉次有放回地配对重采样 {BOOTSTRAP_DRAWS:,} 次。"
+            "每次先分别重算两项目标的 WMAPE 差值，再取两项目标的均值。"
+            "95% 区间取重采样结果的第 2.5 与第 97.5 百分位。", "",
+            "| 对照 | 平均 WMAPE 差值（百分点） | 95% 区间（百分点） |",
+            "| --- | ---: | ---: |",
+        ])
+        mean_intervals = uncertainty.loc[uncertainty["target"] == "mean"]
+        interpretation = []
+        for row in mean_intervals.itertuples(index=False):
+            label = COMPARISONS[row.comparison][2]
+            lines.append(
+                f"| {label} | {row.delta_wmape_pp:+.6f} | "
+                f"[{row.lower_95_pp:+.6f}, {row.upper_95_pp:+.6f}] |"
+            )
+            if row.upper_95_pp < 0:
+                meaning = "区间整体低于零，重采样支持平均误差下降"
+            elif row.lower_95_pp > 0:
+                meaning = "区间整体高于零，重采样支持平均误差上升"
+            elif row.lower_95_pp == row.upper_95_pp == 0:
+                meaning = "重采样差值均为零"
+            else:
+                meaning = "区间包含零，误差变化方向对样本抽取有一定敏感性"
+            interpretation.append(f"- {label}，{meaning}。")
+        lines.extend([
+            "", *interpretation, "",
+            "区间描述已知铁口的炉次抽样波动。模型重新训练、跨铁口和跨生产时期的表现需另行验证。",
+            "", "各目标的区间见 [配对重采样结果](final_uncertainty.csv)。",
+        ])
     (output / "final_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -144,6 +219,7 @@ def write_final_report(frame, iron_source, time_source, output_dir, *, smoke=Fal
 
     metrics = _summarize(frame, candidates)
     paired = _paired_metrics(frame, candidates, metrics)
+    uncertainty = None if smoke else _bootstrap_uncertainty(frame, candidates, paired)
     by_spout = pd.concat({spout: _summarize(part, candidates)
                           for spout, part in frame.groupby("spout_no", sort=True)},
                          names=["spout_no"])
@@ -152,6 +228,8 @@ def write_final_report(frame, iron_source, time_source, output_dir, *, smoke=Fal
     metrics.to_csv(output / "final_metrics.csv")
     paired.to_csv(output / "final_paired_metrics.csv", index=False)
     by_spout.to_csv(output / "final_by_spout.csv")
+    if uncertainty is not None:
+        uncertainty.to_csv(output / "final_uncertainty.csv", index=False)
     _plot(metrics, output, smoke)
-    _write_markdown(output, metrics, paired, iron_source, time_source, smoke)
+    _write_markdown(output, metrics, paired, iron_source, time_source, smoke, uncertainty)
     return metrics.to_dict(orient="index")

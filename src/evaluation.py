@@ -69,15 +69,20 @@ def _metrics_table(aligned):
     return pd.DataFrame(rows)
 
 
-def _choose_sources(pooled):
+def select_sources(wmape_scores: pd.Series) -> dict:
+    """Freeze the minimum pooled WMAPE per target, preferring a shared model on ties."""
     minima = {}
+    best_scores = {}
     for target, sources in SOURCES.items():
-        values = {s: pooled.loc[(target, s), "wmape_pct"] for s in sources}
+        values = {s: wmape_scores.loc[(target, s)] for s in sources}
         lowest = min(values.values())
+        best_scores[target] = lowest
         minima[target] = [s for s in sources if values[s] == lowest]
     # Restrict to exact minima before considering how many models are required.
     pairs = product(minima["iron"], minima["time"])
-    return min(pairs, key=lambda pair: pair[0] != pair[1])
+    iron, time = min(pairs, key=lambda pair: pair[0] != pair[1])
+    return {"iron_source": iron, "time_source": time,
+            "mean_wmape_pct": float((best_scores["iron"] + best_scores["time"]) / 2)}
 
 
 def _candidate_table(pooled, iron_source, time_source):
@@ -196,11 +201,9 @@ def evaluate_stage1(oof: pd.DataFrame, expected_folds: pd.Series, output_dir: Pa
     aligned = _align(oof, expected_folds)
     metrics = _metrics_table(aligned)
     pooled = metrics.loc[metrics["fold"] == "all"].set_index(["target", "source"])
-    iron, time = _choose_sources(pooled)
-    candidates = _candidate_table(pooled, iron, time)
+    selected = select_sources(pooled["wmape_pct"])
+    candidates = _candidate_table(pooled, selected["iron_source"], selected["time_source"])
     deltas = _delta_table(metrics)
-    selected = {"iron_source": iron, "time_source": time,
-                "mean_wmape_pct": float(candidates.iloc[-1]["mean_wmape_pct"])}
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     for filename, table in [("model_metrics.csv", metrics), ("candidate_metrics.csv", candidates),

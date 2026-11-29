@@ -36,6 +36,7 @@ class FittedRealMLP:
             "config": self.config,
             "feature_names": list(self.feature_names),
             "parameters": self.model.get_params(),
+            "effective_parameters": self.model.get_config(),
             "target_names": list(transform.names),
             "mean": transform.mean.tolist(),
             "scale": transform.scale.tolist(),

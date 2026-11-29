@@ -28,6 +28,21 @@ python evaluate_final.py --data-dir "D:\Sheffield\复赛_train"
 
 短流程输出在 `artifacts/stage2_smoke/`，正式输出在 `artifacts/stage2/`。重跑时使用一个新的 `--output-dir`。两个入口都在完成训练、重载检查和评分后发布结果目录。
 
-正式运行的 `final_report.md`、`final_metrics.csv` 和 `final_comparison.png` 给出最终对照。逐炉配对误差和各铁口汇总见 `final_paired_metrics.csv` 和 `final_by_spout.csv`。本地模型、目标标准化参数和填补参数供复核使用。RealMLP 的模型文件包含 Python 序列化对象，加载时使用本项目可信运行生成的文件。
+正式运行的 `final_report.md`、`final_metrics.csv` 和 `final_comparison.png` 给出最终对照。`predictions.csv` 保存逐炉预测，`final_paired_metrics.csv` 汇总逐炉误差增减，`final_by_spout.csv` 汇总两个铁口的指标。正式运行还生成 `final_uncertainty.csv`，报告固定预测的分层配对重采样区间。本地模型、目标标准化参数和填补参数供复核使用。RealMLP 的模型文件包含 Python 序列化对象，加载时使用本项目可信运行生成的文件。
 
 阅读实测结论可查阅 [第一阶段结果](docs/第一阶段结果.md) 和 [第二阶段结果](docs/第二阶段结果.md)。
+
+## 运行列剪枝补充实验
+
+第一阶段完成后，可以用同一开发集比较 CatBoost 的全列及剪枝配置。此入口对初筛通过的配置换折复核，随后才在原留出集评估确认的候选。若第一阶段使用自定义产物目录，将路径传给 `--stage1-dir`。
+
+```powershell
+python evaluate_column_pruning.py --data-dir "D:\Sheffield\复赛_train" --smoke
+python evaluate_column_pruning.py --data-dir "D:\Sheffield\复赛_train"
+```
+
+正式产物保存在 `artifacts/column_pruning/`，包括开发折预测和选列记录、留出指标、重载检查过的模型。实验方法与实际结果见 [列剪枝补充实验](docs/列剪枝补充实验.md)。
+
+## 后续 CatBoost 对照
+
+[CatBoost 调参与目标设计对照计划](docs/CatBoost调参与目标设计对照计划.md) 约定了先调独立铁量模型 A、再评估流率辅助模型 D 的搜索空间和验证顺序。

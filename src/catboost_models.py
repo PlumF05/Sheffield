@@ -17,6 +17,24 @@ MODEL_TARGETS = {
     "C": ("tap_iron", "tap_time_len"),
     "D": ("tap_iron", "tap_time_len", "tap_rate"),
 }
+CATBOOST_ITERATIONS = 500
+RATE_SQUARED_ERROR_WEIGHT = 0.5
+CATBOOST_PARAMETERS = {
+    "depth": 6,
+    "learning_rate": 0.05,
+    "bootstrap_type": "Bernoulli",
+    "subsample": 0.8,
+    "random_seed": 42,
+    "thread_count": 16,
+    "task_type": "CPU",
+}
+
+
+def catboost_settings(iterations: int) -> dict:
+    """Describe the fixed settings in the same form as the original manifest."""
+    settings = dict(CATBOOST_PARAMETERS)
+    settings["seed"] = settings.pop("random_seed")
+    return {**settings, "iterations": iterations, "rate_squared_error_weight": RATE_SQUARED_ERROR_WEIGHT}
 
 
 def _training_outputs(y: pd.DataFrame, names: tuple[str, ...]) -> np.ndarray:
@@ -56,7 +74,8 @@ class TargetTransform:
         scale = outputs.std(axis=0)
         scale[scale == 0] = 1.0
         # MultiRMSE squares residuals; sqrt(0.5) makes the rate weight 0.5.
-        weights = np.array([math.sqrt(0.5) if name == "tap_rate" else 1.0 for name in names])
+        weights = np.array([math.sqrt(RATE_SQUARED_ERROR_WEIGHT) if name == "tap_rate" else 1.0
+                            for name in names])
         return cls(names, outputs.mean(axis=0), scale, weights)
 
     def transform(self, y: pd.DataFrame) -> np.ndarray:
@@ -86,7 +105,7 @@ class FittedCatBoost:
     def predict(self, X: pd.DataFrame) -> pd.DataFrame:
         if list(X.columns) != self.model.feature_names_:
             raise ValueError("Prediction feature names/order do not match the trained model")
-        prediction = self.model.predict(X, thread_count=16)
+        prediction = self.model.predict(X, thread_count=CATBOOST_PARAMETERS["thread_count"])
         return self.target_transform.inverse(prediction, X.index)
 
     def save(self, directory: Path) -> None:
@@ -100,6 +119,7 @@ class FittedCatBoost:
             "config": self.config,
             "feature_names": self.model.feature_names_,
             "parameters": self.model.get_params(),
+            "effective_parameters": self.model.get_all_params(),
             "target_names": list(transform.names),
             "mean": transform.mean.tolist(),
             "scale": transform.scale.tolist(),
@@ -112,7 +132,7 @@ class FittedCatBoost:
 
 
 def fit_model(
-    config: str, X_train: pd.DataFrame, y_train: pd.DataFrame, *, iterations: int = 500
+    config: str, X_train: pd.DataFrame, y_train: pd.DataFrame, *, iterations: int = CATBOOST_ITERATIONS
 ) -> FittedCatBoost:
     """Fit one configuration on one training fold; the caller supplies processed inputs."""
     if config not in MODEL_TARGETS:
@@ -124,14 +144,8 @@ def fit_model(
     multi = labels.shape[1] > 1
     model = CatBoostRegressor(
         loss_function="MultiRMSE" if multi else "RMSE",
-        depth=6,
-        learning_rate=0.05,
-        bootstrap_type="Bernoulli",
-        subsample=0.8,
         iterations=iterations,
-        random_seed=42,
-        thread_count=16,
-        task_type="CPU",
+        **CATBOOST_PARAMETERS,
         allow_writing_files=False,
         verbose=False,
     )

@@ -3,8 +3,8 @@
 import argparse
 from datetime import datetime, timezone
 from importlib.metadata import version
-from itertools import product
 import json
+from math import isclose
 from pathlib import Path
 import platform
 from tempfile import TemporaryDirectory
@@ -13,9 +13,10 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
+from src.catboost_models import CATBOOST_ITERATIONS, MODEL_TARGETS, catboost_settings
 from src.catboost_models import fit_model as fit_catboost, load_model as load_catboost
-from src.data import TARGET_COLUMNS, fit_feature_medians, load_training_data, make_splits, transform_features
-from src.evaluation import SOURCES, regression_metrics
+from src.data import FEATURE_COLUMNS, TARGET_COLUMNS, fit_feature_medians, load_training_data, make_splits, transform_features
+from src.evaluation import SOURCES, regression_metrics, select_sources
 from src.final_report import write_final_report
 from src.realmlp_models import fit_model as fit_realmlp, load_model as load_realmlp
 from train_stage1 import OUTPUT_COLUMNS, ROOT, digest, write_json
@@ -34,6 +35,19 @@ def load_protocol(data_dir, stage1):
         raise ValueError("Expected a completed development-only stage1 run")
     if hashes != manifest["data_sha256"]:
         raise ValueError("Data hashes differ from stage1")
+    schema = manifest.get("schema_version", 1)
+    if schema not in (1, 2):
+        raise ValueError("Unsupported stage1 manifest version")
+    settings = catboost_settings(CATBOOST_ITERATIONS)
+    if schema == 1:
+        del settings["task_type"]  # The original manifest omitted this field.
+    settings["features"] = list(FEATURE_COLUMNS)
+    if any(manifest.get(key) != value for key, value in settings.items()):
+        raise ValueError("Stage1 training settings differ from the fixed CatBoost protocol")
+    if schema == 2:
+        for filename, key in (("oof.csv", "oof_sha256"), ("selection.json", "selection_sha256")):
+            if digest(stage1 / filename) != manifest.get(key):
+                raise ValueError(f"Stage1 {filename} hash differs from its manifest")
     split_file = stage1 / "split_manifest.csv"
     if digest(split_file) != manifest["split_sha256"]:
         raise ValueError("Split manifest hash differs from stage1")
@@ -55,14 +69,12 @@ def load_protocol(data_dir, stage1):
         np.testing.assert_allclose(oof[target], ref[raw_name], atol=1e-12, rtol=0)
         errors[target] = {source: regression_metrics(oof[target], oof[f"{source}_{target}"])["wmape_pct"]
                           for source in SOURCES[target]}
-    minima = {target: min(values.values()) for target, values in errors.items()}
-    eligible = {target: [s for s, value in values.items() if value == minima[target]]
-                for target, values in errors.items()}
-    best = min(product(eligible["iron"], eligible["time"]), key=lambda pair: pair[0] != pair[1])
-    best_score = (minima["iron"] + minima["time"]) / 2
+    scores = pd.Series({(target, source): value for target, values in errors.items() for source, value in values.items()})
+    expected_selection = select_sources(scores)
     selection = read_json(stage1 / "selection.json")
-    recorded = (selection["iron_source"], selection["time_source"])
-    if recorded != best or selection["mean_wmape_pct"] != best_score:
+    sources_agree = all(selection.get(key) == expected_selection[key] for key in ("iron_source", "time_source"))
+    if not sources_agree or not isclose(selection["mean_wmape_pct"], expected_selection["mean_wmape_pct"],
+                                       abs_tol=1e-12, rel_tol=0):
         raise ValueError("Recorded selection differs from the recomputed development selection")
     return data, splits, manifest, selection
 
@@ -126,7 +138,7 @@ def run(data_dir, stage1, work, smoke):
     log(f"mode={manifest['mode']} train={len(train)} evaluation={len(reference)} "
         f"frozen_iron={iron_source} frozen_time={time_source}")
     predictions = reference[["sample_id", "spout_no", *TARGET_COLUMNS]].rename(columns=OUTPUT_COLUMNS).copy()
-    for config in ("A", "B", "C", "D"):
+    for config in MODEL_TARGETS:
         start = perf_counter()
         prediction = predict_checked(fit_catboost, load_catboost, config, train_x, train_y, eval_x,
                                      work / "catboost" / config, iterations=iterations)
@@ -147,6 +159,9 @@ def run(data_dir, stage1, work, smoke):
     saved = pd.read_csv(path, dtype={"sample_id": "string"}, float_precision="round_trip")
     pd.testing.assert_series_equal(saved["sample_id"], reference["sample_id"].reset_index(drop=True))
     write_final_report(saved, iron_source, time_source, work, smoke=smoke)
+    manifest["predictions_sha256"] = digest(path)
+    manifest["metrics_sha256"] = digest(work / "final_metrics.csv")
+    write_json(work / "manifest.json", manifest)
     log(f"complete catboost_fits=4 realmlp_fits={len(realmlp_configs)} prediction_rows={len(saved)}")
 
 

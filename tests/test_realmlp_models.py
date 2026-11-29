@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -46,6 +47,10 @@ class RealMLPTests(unittest.TestCase):
                     self.assertTrue(np.isfinite(original.to_numpy()).all())
                     model_path = Path(tmp) / config
                     fitted.save(model_path)
+                    stored = json.loads((model_path / "targets.json").read_text(encoding="utf-8"))
+                    effective = stored["effective_parameters"]
+                    self.assertGreater(effective["plr_sigma"], 0)
+                    self.assertGreater(effective["lr"], 0)
                     restored = load_model(model_path)
                     pd.testing.assert_frame_equal(original, restored.predict(valid), check_exact=True)
                     with self.assertRaisesRegex(ValueError, "feature names/order"):
