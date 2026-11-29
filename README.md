@@ -1,2 +1,18 @@
-# Sheffield
-Sheffield for ML
+# 高炉出铁量与时长预测
+
+机器学习课程项目。第一阶段用 CatBoost 比较独立回归、双目标回归和平均流率辅助监督；第二阶段计划用 RealMLP 实现开发集上选出的配置。[实验设计](docs/课程实验方案.md) 和 [代码实施方案](docs/代码实施方案.md) 说明了两阶段的选择规则与数据划分。
+
+## 运行第一阶段
+
+在本仓库根目录使用 Python 3.13.9。首次安装可执行 `conda env create -f environment.yml`。若已有之前配置的 `sheffield-course` 环境，先激活环境并运行 `python -m pip install -r requirements.txt` 以补齐 CatBoost 1.2.10。
+
+```powershell
+conda activate sheffield-course
+python -m unittest discover -s tests
+python train_stage1.py --data-dir "D:\Sheffield\复赛_train" --smoke
+python train_stage1.py --data-dir "D:\Sheffield\复赛_train"
+```
+
+输入目录应包含 `train_samples.csv` 和 `train_features.csv`。烟雾测试和正式运行分别写入 `artifacts/stage1_smoke/` 与 `artifacts/stage1/`；重跑时可用 `--output-dir` 指定新的目录。两种运行都经过相同的数据和评价流程，烟雾测试每次仅拟合两棵树。
+
+正式运行从 `stage1_report.md` 阅读结果，`selection.json` 记录第二阶段需要的输出来源。`split_manifest.csv` 标记开发折和最终留出 ID，`oof.csv` 仅含开发集预测。`fold_0/` 至 `fold_2/` 各保存四种模型、目标变换和该折的特征填充值，`manifest.json` 记录输入与代码哈希、软件版本和实验配置。
