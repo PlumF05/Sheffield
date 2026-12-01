@@ -108,7 +108,7 @@ def run(data_dir, work, smoke):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, required=True)
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data", help="Input CSV directory (default: project data/)")
     parser.add_argument("--output-dir", type=Path, help="New directory for this run")
     parser.add_argument("--smoke", action="store_true", help="Use two trees per fit to check the full path")
     args = parser.parse_args()

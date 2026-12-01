@@ -229,7 +229,7 @@ def run(args, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, required=True)
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data", help="Input CSV directory (default: project data/)")
     parser.add_argument("--stage1-dir", type=Path, default=ROOT / "artifacts" / "stage1")
     parser.add_argument("--pruning-dir", type=Path, help="Optionally reuse frozen B8 duration predictions")
     parser.add_argument("--output-dir", type=Path)

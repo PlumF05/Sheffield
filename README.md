@@ -2,6 +2,8 @@
 
 根据高炉工况表格预测单次出铁的铁量和时长。项目比较独立回归、双目标共享回归和平均流率辅助监督，并分别评估分目标选源、特征剪枝和超参数调整。
 
+初次阅读可从炉料下降、煤气上升和炉前出铁三个过程入手，再对照每个字段的中文含义、单位与建模用途。[高炉炼铁原理与数据字段](docs/高炉炼铁原理与数据字段.md)
+
 在相同的 551 条留出记录上，用调参后的流率辅助模型预测铁量，用 8 列独立模型预测时长，两项目标平均 WMAPE 从独立全列基线的 **4.430466%** 降至 **4.344108%**。[实验汇总与展示方案](docs/CatBoost实验汇报方案.md)
 
 ## 环境与数据
@@ -14,7 +16,7 @@ conda activate sheffield-course
 python -m unittest discover -s tests
 ```
 
-将两张训练表放在本地 `data/`，也可以通过 `--data-dir` 指定其他位置。
+三个训练入口默认读取仓库根目录下的 `data/`。两张 CSV 由使用者在本地提供，克隆代码后可将文件放入该目录，也可用 `--data-dir` 指定已有数据的位置。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -26,9 +28,9 @@ python -m unittest discover -s tests
 ## 运行实验
 
 ```powershell
-python train_stage1.py --data-dir data
-python evaluate_column_pruning.py --data-dir data
-python evaluate_catboost_tuning.py --data-dir data --pruning-dir artifacts/column_pruning
+python train_stage1.py
+python evaluate_column_pruning.py
+python evaluate_catboost_tuning.py --pruning-dir artifacts/column_pruning
 python summarize_catboost_course.py
 ```
 
